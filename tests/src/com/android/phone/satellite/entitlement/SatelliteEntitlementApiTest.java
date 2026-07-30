@@ -24,10 +24,13 @@ import static com.android.phone.satellite.entitlement.SatelliteEntitlementResult
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
 import android.content.Context;
@@ -172,5 +175,56 @@ public class SatelliteEntitlementApiTest {
         return entitlementStatus == SATELLITE_ENTITLEMENT_STATUS_ENABLED ? ","
                 + "\"PLMNAllowed\":[{\"PLMN\":\"31026\",\"DataPlanType\":\"unmetered\"},"
                 + "{\"PLMN\":\"302820\",\"DataPlanType\":\"metered\"}]" : "";
+    }
+
+    @Test
+    public void testCheckEntitlementStatus_maliciousJson_throwsException() throws Exception {
+        // Generate a deeply nested JSON to trigger StackOverflowError
+        String maliciousJson = getDeeplyNestedJson(10000);
+
+        doReturn(maliciousJson)
+                .when(mServiceEntitlement)
+                .queryEntitlementStatus(eq(ServiceEntitlement.APP_SATELLITE_ENTITLEMENT), any());
+
+        try {
+            mSatelliteEntitlementAPI.checkEntitlementStatus();
+            fail("Expected ServiceEntitlementException");
+        } catch (ServiceEntitlementException e) {
+            assertEquals(ServiceEntitlementException.ERROR_MALFORMED_HTTP_RESPONSE, e.getErrorCode());
+            assertTrue(e.getCause() instanceof StackOverflowError);
+        }
+    }
+
+    @Test
+    public void testCheckEntitlementStatus_catchesStackOverflowError() throws Exception {
+        // Using mServiceEntitlement mock instead of creating a new one
+        doThrow(new StackOverflowError("Simulated unbounded recursion from org.json"))
+                .when(mServiceEntitlement)
+                .queryEntitlementStatus(anyString(), any());
+
+        // Execution & Assertion
+        try {
+            mSatelliteEntitlementAPI.checkEntitlementStatus();
+            fail("Expected ServiceEntitlementException was not thrown");
+        } catch (ServiceEntitlementException e) {
+            assertEquals(
+                    ServiceEntitlementException.ERROR_MALFORMED_HTTP_RESPONSE,
+                    e.getErrorCode());
+            assertTrue(
+                    "Cause should be StackOverflowError",
+                    e.getCause() instanceof StackOverflowError);
+        }
+    }
+
+    private String getDeeplyNestedJson(int depth) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < depth; i++) {
+            sb.append("{\"a\":");
+        }
+        sb.append("1");
+        for (int i = 0; i < depth; i++) {
+            sb.append("}");
+        }
+        return sb.toString();
     }
 }
